@@ -1,0 +1,22 @@
+# Datasets e imágenes pesadas
+datasets/
+*.jpg
+*.jpeg
+*.png
+*.bmp
+
+# Resultados de entrenamiento y pesos
+runs/
+weights/
+*.pt
+*.pth
+*.onnx
+*.tflite
+*.engine
+
+# Caché y temporales
+__pycache__/
+*.pyc
+*.log
+.ipynb_checkpoints/
+.DS_Store

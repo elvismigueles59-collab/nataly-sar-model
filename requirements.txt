@@ -1,0 +1,9 @@
+torch
+torchvision
+numpy
+opencv-python-headless==4.12.0.88
+onnx
+onnxruntime
+pyyaml
+tqdm
+Pillow
