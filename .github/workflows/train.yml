@@ -8,9 +8,9 @@ on:
         required: false
         default: "45"
       epochs:
-        description: "Epocas objetivo totales"
+        description: "Epocas objetivo totales (usar 100 para continuar desde 60)"
         required: false
-        default: "60"
+        default: "100"
       imgsz:
         description: "Tamano de imagen (416 recomendado en CPU)"
         required: false
@@ -84,9 +84,15 @@ jobs:
           python scripts/prepare_hit_uav_person.py
           rm -rf datasets/HIT-UAV-repo
 
-      - name: Train nataly_v1
+      - name: Prepare RGB person dataset (real)
+        run: |
+          python scripts/prepare_rgb_person.py
+          rm -rf datasets/coco128 datasets/coco128_raw coco128.zip
+
+      - name: Train nataly_v1 (RGB + Thermal)
         env:
           MODEL_NAME: nataly_v1
+          DATASET_DIRS: "datasets/thermal_person,datasets/rgb_person"
           EPOCHS: ${{ github.event.inputs.epochs }}
           IMGSZ: ${{ github.event.inputs.imgsz }}
           BATCH_SIZE: ${{ github.event.inputs.batch_size }}
@@ -105,7 +111,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "No hay cambios para commitear"
           else
-            git commit -m "train: checkpoint nataly_v1 run ${{ github.run_number }}"
+            git commit -m "train: nataly_v1 RGB+Thermal run ${{ github.run_number }}"
             git push
           fi
 
