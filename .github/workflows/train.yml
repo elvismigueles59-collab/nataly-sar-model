@@ -4,15 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       max_minutes:
-        description: "Minutos máximos de entrenamiento en esta ejecución"
+        description: "Minutos maximos de entrenamiento en esta ejecucion"
         required: false
         default: "45"
       epochs:
-        description: "Épocas objetivo totales"
+        description: "Epocas objetivo totales"
         required: false
         default: "60"
       imgsz:
-        description: "Tamaño de imagen (416 recomendado en CPU)"
+        description: "Tamano de imagen (416 recomendado en CPU)"
         required: false
         default: "416"
       batch_size:
@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   train:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 360
 
     steps:
@@ -47,7 +47,7 @@ jobs:
       - name: Install system dependencies (OpenCV)
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgl1 libglib2.0-0 libxml2 libxslt1-dev
+          sudo apt-get install -y libgl1 libglib2.0-0
 
       - name: Install CPU-only PyTorch
         run: |
@@ -56,6 +56,7 @@ jobs:
 
       - name: Install Python dependencies
         run: |
+          pip install --no-cache-dir cython
           pip install --no-cache-dir -r requirements.txt
 
       - name: Clone YOLOX
