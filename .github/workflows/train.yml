@@ -87,7 +87,7 @@ jobs:
       - name: Prepare RGB person dataset (real)
         run: |
           python scripts/prepare_rgb_person.py
-          rm -rf datasets/coco128 datasets/coco128_raw coco128.zip
+          rm -rf datasets/coco128 datasets/coco128_raw datasets/_visdrone_raw coco128.zip visdrone_*.zip
 
       - name: Train nataly_v1 (RGB + Thermal)
         env:
