@@ -1,0 +1,26 @@
+{
+  "model": "models/nataly_v1.pth",
+  "imgsz": 416,
+  "conf_threshold": 0.25,
+  "iou_threshold": 0.5,
+  "thermal_val": {
+    "gt": 1168,
+    "tp": 874,
+    "fp": 184,
+    "fn": 294,
+    "precision": 0.8261,
+    "recall": 0.7483,
+    "f1": 0.7853,
+    "ap50": 0.7108
+  },
+  "rgb_val": {
+    "gt": 5423,
+    "tp": 630,
+    "fp": 784,
+    "fn": 4793,
+    "precision": 0.4455,
+    "recall": 0.1162,
+    "f1": 0.1843,
+    "ap50": 0.0743
+  }
+}
