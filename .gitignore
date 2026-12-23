@@ -23,3 +23,8 @@ __pycache__/
 !models/checkpoint_latest.pth
 !models/nataly_v1.onnx
 !models/nataly_v1.pth
+yolox_repo/
+datasets/HIT-UAV-repo/
+!models/checkpoint_latest.pth
+!models/nataly_v1.onnx
+!models/nataly_v1.pth

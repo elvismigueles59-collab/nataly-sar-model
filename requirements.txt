@@ -7,3 +7,7 @@ onnxruntime
 pyyaml
 tqdm
 Pillow
+loguru
+psutil
+thop
+tabulate

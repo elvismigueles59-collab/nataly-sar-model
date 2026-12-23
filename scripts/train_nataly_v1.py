@@ -186,7 +186,7 @@ def main():
 
     model = build_model().to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=5e-4)
-    scheduler = torch.optim.CosineAnnealingLR(optimizer, T_max=max(1, EPOCHS))
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, EPOCHS))
 
     if os.path.exists(REPO_CKPT) and not os.path.exists(LATEST_CKPT):
         os.makedirs(OUT_DIR, exist_ok=True)
