@@ -10,3 +10,4 @@ psutil
 thop
 tabulate
 cython
+onnxscript
