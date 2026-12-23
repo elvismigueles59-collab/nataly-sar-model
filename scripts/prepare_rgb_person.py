@@ -2,6 +2,7 @@ import os
 import shutil
 import zipfile
 import urllib.request
+import random
 from pathlib import Path
 import cv2
 
@@ -13,6 +14,9 @@ RAW_BASE = Path("datasets/_visdrone_raw")
 
 MAX_TRAIN_RGB = int(os.getenv("MAX_TRAIN_RGB", "1165"))
 MAX_VAL_RGB = int(os.getenv("MAX_VAL_RGB", "200"))
+
+# A 640x640, 0.02 equivale a ~12.8 px (igual que el filtro de 12 px de main.py)
+MIN_BOX_NORM = float(os.getenv("MIN_BOX_NORM", "0.02"))
 
 
 def descargar_y_extraer(url: str, zip_name: str):
@@ -28,20 +32,17 @@ def descargar_y_extraer(url: str, zip_name: str):
 
 
 def es_persona_yolo(cls_id: str) -> bool:
-    # En VisDrone convertido a YOLO: 0 = pedestrian, 1 = people
     return cls_id in ("0", "1")
 
 
 def es_persona_raw_visdrone(cat_id: int) -> bool:
-    # En VisDrone raw: 1 = pedestrian, 2 = people
-    return cat_id in (1, 2)
+    return cat_id in (1, 2)  # pedestrian / people
 
 
 def leer_etiqueta_personas(img_path: Path, raw_root: Path):
-    """Busca etiqueta en labels/ (YOLO) o annotations/ (raw VisDrone) y devuelve lista YOLO '0 cx cy w h'."""
     stem = img_path.stem
 
-    # 1) Formato YOLO: labels/<stem>.txt
+    # 1) Formato YOLO
     for lbl in raw_root.rglob(f"{stem}.txt"):
         if "labels" in str(lbl.parent).lower():
             lines = lbl.read_text(encoding="utf-8", errors="ignore").splitlines()
@@ -49,11 +50,14 @@ def leer_etiqueta_personas(img_path: Path, raw_root: Path):
             for line in lines:
                 parts = line.strip().split()
                 if len(parts) >= 5 and es_persona_yolo(parts[0]):
-                    out.append("0 " + " ".join(parts[1:5]))
+                    cx, cy, nw, nh = map(float, parts[1:5])
+                    if nw < MIN_BOX_NORM or nh < MIN_BOX_NORM:
+                        continue
+                    out.append(f"0 {cx:.6f} {cy:.6f} {nw:.6f} {nh:.6f}")
             if out:
                 return out
 
-    # 2) Formato RAW VisDrone: annotations/<stem>.txt -> left,top,width,height,score,category,...
+    # 2) Formato RAW VisDrone
     img = cv2.imread(str(img_path))
     if img is None:
         return []
@@ -79,12 +83,12 @@ def leer_etiqueta_personas(img_path: Path, raw_root: Path):
                     continue
                 if bw <= 0 or bh <= 0:
                     continue
-                cx = (left + bw / 2.0) / w_img
-                cy = (top + bh / 2.0) / h_img
                 nw = bw / w_img
                 nh = bh / h_img
-                cx = min(max(cx, 0.0), 1.0)
-                cy = min(max(cy, 0.0), 1.0)
+                if nw < MIN_BOX_NORM or nh < MIN_BOX_NORM:
+                    continue
+                cx = min(max((left + bw / 2.0) / w_img, 0.0), 1.0)
+                cy = min(max((top + bh / 2.0) / h_img, 0.0), 1.0)
                 nw = min(max(nw, 0.0), 1.0)
                 nh = min(max(nh, 0.0), 1.0)
                 out.append(f"0 {cx:.6f} {cy:.6f} {nw:.6f} {nh:.6f}")
@@ -101,7 +105,6 @@ def main():
     descargar_y_extraer(TRAIN_URL, "visdrone_train.zip")
     descargar_y_extraer(VAL_URL, "visdrone_val.zip")
 
-    print("Buscando imágenes VisDrone...")
     all_imgs = sorted(
         list(RAW_BASE.rglob("*.jpg"))
         + list(RAW_BASE.rglob("*.jpeg"))
@@ -117,13 +120,14 @@ def main():
         if len(pares) >= (MAX_TRAIN_RGB + MAX_VAL_RGB):
             break
 
-    print(f"[RGB VisDrone] Imágenes con personas encontradas: {len(pares)}")
-
+    print(f"[RGB VisDrone] Imágenes con personas válidas (>={MIN_BOX_NORM}): {len(pares)}")
     if not pares:
-        print("❌ No se encontraron imágenes con personas en VisDrone")
+        print("❌ No se encontraron imágenes con personas válidas")
         return
 
-    pares.sort(key=lambda x: x[0].stem)
+    rng = random.Random(42)
+    rng.shuffle(pares)
+
     train_pares = pares[:MAX_TRAIN_RGB]
     val_pares = pares[MAX_TRAIN_RGB:MAX_TRAIN_RGB + MAX_VAL_RGB]
 
@@ -136,6 +140,7 @@ def main():
         (OUT / "images" / split).mkdir(parents=True, exist_ok=True)
         (OUT / "labels" / split).mkdir(parents=True, exist_ok=True)
 
+    total_boxes = 0
     for split, lista in (("train", train_pares), ("val", val_pares)):
         for img_path, person_lines in lista:
             out_stem = f"visdrone_{split}_{img_path.stem}"
@@ -144,19 +149,9 @@ def main():
             if not dst_img.exists():
                 shutil.copy2(img_path, dst_img)
             dst_lbl.write_text("\n".join(person_lines) + "\n", encoding="utf-8")
+            total_boxes += len(person_lines)
 
-    yaml_path = OUT / "data.yaml"
-    yaml_path.write_text(
-        f"""path: {OUT.resolve()}
-train: images/train
-val: images/val
-names:
-  0: person
-""",
-        encoding="utf-8",
-    )
-    print(f"✅ Dataset RGB aéreo VisDrone listo: train={len(train_pares)}, val={len(val_pares)}")
-
+    print(f"✅ Dataset RGB listo: train={len(train_pares)}, val={len(val_pares)}, cajas_persona={total_boxes}")
     shutil.rmtree(RAW_BASE, ignore_errors=True)
 
 

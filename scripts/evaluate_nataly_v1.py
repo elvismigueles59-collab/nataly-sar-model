@@ -42,7 +42,7 @@ if YOLOX_REPO not in sys.path:
 from yolox.models import YOLOX, YOLOPAFPN, YOLOXHead  # noqa: E402
 
 MODEL_PTH = os.getenv("MODEL_PTH", "models/nataly_v1.pth")
-IMGSZ = int(os.getenv("IMGSZ", "416"))
+IMGSZ = int(os.getenv("IMGSZ", "640"))
 CONF_THRESH = float(os.getenv("CONF_THRESH", "0.25"))
 IOU_THRESH = float(os.getenv("IOU_THRESH", "0.5"))
 OUT_DIR = "eval_output"
