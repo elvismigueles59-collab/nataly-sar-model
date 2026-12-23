@@ -10,16 +10,13 @@ import torch
 from torch.utils.data import Dataset, DataLoader
 import types
 
-# Stubs para evitar dependencias opcionales de YOLOX
+# --- Stubs para dependencias opcionales de YOLOX ---
 if "cython_bbox" not in sys.modules:
     m = types.ModuleType("cython_bbox")
-
     def _bbox_overlaps(boxes, query_boxes):
-        import numpy as np
         boxes = np.asarray(boxes, dtype=np.float32)
         query_boxes = np.asarray(query_boxes, dtype=np.float32)
-        N = boxes.shape[0]
-        K = query_boxes.shape[0]
+        N, K = boxes.shape[0], query_boxes.shape[0]
         if N == 0 or K == 0:
             return np.zeros((N, K), dtype=np.float32)
         area = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
@@ -35,7 +32,6 @@ if "cython_bbox" not in sys.modules:
             inter = w * h
             ious[:, k] = inter / (area + area_q[k] - inter + 1e-6)
         return ious
-
     m.bbox_overlaps = _bbox_overlaps
     sys.modules["cython_bbox"] = m
 
@@ -66,10 +62,7 @@ from yolox.models import YOLOX, YOLOPAFPN, YOLOXHead  # noqa: E402
 
 MODEL_NAME = os.getenv("MODEL_NAME", "nataly_v1")
 PRETRAINED_PATH = os.getenv("PRETRAINED_PATH", "models/pretrained/yolox_nano.pth")
-DATASET_DIRS = os.getenv(
-    "DATASET_DIRS",
-    "datasets/thermal_person,datasets/rgb_person,datasets/nataly_sar_person"
-).split(",")
+DATASET_DIRS = os.getenv("DATASET_DIRS", "datasets/thermal_person").split(",")
 
 OUT_DIR = os.getenv("CHECKPOINT_DIR", f"models/checkpoints_{MODEL_NAME}")
 OUT_ONNX = f"models/{MODEL_NAME}.onnx"
@@ -79,8 +72,8 @@ REPO_CKPT = "models/checkpoint_latest.pth"
 
 EPOCHS = int(os.getenv("EPOCHS", "30"))
 IMGSZ = int(os.getenv("IMGSZ", "416"))
-BATCH_SIZE = int(os.getenv("BATCH_SIZE", "8"))
-MAX_TRAIN_MINUTES = float(os.getenv("MAX_TRAIN_MINUTES", "18"))
+BATCH_SIZE = int(os.getenv("BATCH_SIZE", "4"))
+MAX_TRAIN_MINUTES = float(os.getenv("MAX_TRAIN_MINUTES", "45"))
 MAX_GT = 50
 
 os.makedirs(OUT_DIR, exist_ok=True)
@@ -141,7 +134,6 @@ class SarPersonDataset(Dataset):
         else:
             img = cv2.resize(img, (self.imgsz, self.imgsz))
 
-        # Unificación RGB / térmico simulado
         if random.random() < 0.45:
             img = aplicar_clahe_gris(img)
 
@@ -242,8 +234,25 @@ def main():
                 print("⏰ Límite de tiempo de sesión alcanzado. Guardando progreso...")
                 break
 
+            imgs = imgs.to(device)
+            targets = targets.to(device)
+
             optimizer.zero_grad()
-            loss, iou_loss, conf_loss, cls_loss, l1_loss, num_fg = model(imgs.to(device), targets.to(device))
+            outputs = model(imgs, targets)
+
+            # --- EXTRACCIÓN CORRECTA DE LA LOSS ---
+            # YOLOX devuelve un diccionario con la clave "total_loss"
+            if isinstance(outputs, dict):
+                loss = outputs.get("total_loss")
+            elif isinstance(outputs, (tuple, list)):
+                loss = outputs[0]
+            else:
+                loss = outputs
+
+            if not isinstance(loss, torch.Tensor):
+                print(f"⚠️ Loss no es un tensor: {type(loss)} -> {loss}")
+                break
+
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 35.0)
             optimizer.step()
