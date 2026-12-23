@@ -20,3 +20,6 @@ __pycache__/
 *.log
 .ipynb_checkpoints/
 .DS_Store
+!models/checkpoint_latest.pth
+!models/nataly_v1.onnx
+!models/nataly_v1.pth
