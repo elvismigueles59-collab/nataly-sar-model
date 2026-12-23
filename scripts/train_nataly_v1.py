@@ -13,7 +13,30 @@ import types
 # Stubs para evitar dependencias opcionales de YOLOX
 if "cython_bbox" not in sys.modules:
     m = types.ModuleType("cython_bbox")
-    m.bbox_overlaps = None
+
+    def _bbox_overlaps(boxes, query_boxes):
+        import numpy as np
+        boxes = np.asarray(boxes, dtype=np.float32)
+        query_boxes = np.asarray(query_boxes, dtype=np.float32)
+        N = boxes.shape[0]
+        K = query_boxes.shape[0]
+        if N == 0 or K == 0:
+            return np.zeros((N, K), dtype=np.float32)
+        area = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
+        area_q = (query_boxes[:, 2] - query_boxes[:, 0]) * (query_boxes[:, 3] - query_boxes[:, 1])
+        ious = np.zeros((N, K), dtype=np.float32)
+        for k in range(K):
+            xx1 = np.maximum(boxes[:, 0], query_boxes[k, 0])
+            yy1 = np.maximum(boxes[:, 1], query_boxes[k, 1])
+            xx2 = np.minimum(boxes[:, 2], query_boxes[k, 2])
+            yy2 = np.minimum(boxes[:, 3], query_boxes[k, 3])
+            w = np.maximum(0.0, xx2 - xx1)
+            h = np.maximum(0.0, yy2 - yy1)
+            inter = w * h
+            ious[:, k] = inter / (area + area_q[k] - inter + 1e-6)
+        return ious
+
+    m.bbox_overlaps = _bbox_overlaps
     sys.modules["cython_bbox"] = m
 
 if "pycocotools" not in sys.modules:

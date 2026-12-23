@@ -1,0 +1,121 @@
+name: Train NATALY v1
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_minutes:
+        description: "Minutos máximos de entrenamiento en esta ejecución"
+        required: false
+        default: "45"
+      epochs:
+        description: "Épocas objetivo totales"
+        required: false
+        default: "60"
+      imgsz:
+        description: "Tamaño de imagen (416 recomendado en CPU)"
+        required: false
+        default: "416"
+      batch_size:
+        description: "Batch size"
+        required: false
+        default: "4"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nataly-v1-training
+  cancel-in-progress: false
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+          fetch-depth: 0
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install system dependencies (OpenCV)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1 libglib2.0-0 libxml2 libxslt1-dev
+
+      - name: Install CPU-only PyTorch
+        run: |
+          python -m pip install --upgrade pip
+          pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Install Python dependencies
+        run: |
+          pip install --no-cache-dir -r requirements.txt
+
+      - name: Clone YOLOX
+        run: |
+          if [ ! -d "yolox_repo" ]; then
+            git clone --depth 1 https://github.com/Megvii-BaseDetection/YOLOX.git yolox_repo
+          fi
+
+      - name: Clone HIT-UAV dataset repo
+        run: |
+          mkdir -p datasets
+          if [ ! -d "datasets/HIT-UAV-repo" ]; then
+            git clone --depth 1 https://github.com/suojiashun/HIT-UAV-Infrared-Thermal-Dataset.git datasets/HIT-UAV-repo
+          fi
+
+      - name: Download YOLOX-Nano pretrained weights
+        run: |
+          mkdir -p models/pretrained
+          if [ ! -f "models/pretrained/yolox_nano.pth" ]; then
+            curl -L -o models/pretrained/yolox_nano.pth https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.pth
+          fi
+
+      - name: Prepare thermal person dataset
+        run: |
+          python scripts/prepare_hit_uav_person.py
+          rm -rf datasets/HIT-UAV-repo
+
+      - name: Train nataly_v1
+        env:
+          MODEL_NAME: nataly_v1
+          EPOCHS: ${{ github.event.inputs.epochs }}
+          IMGSZ: ${{ github.event.inputs.imgsz }}
+          BATCH_SIZE: ${{ github.event.inputs.batch_size }}
+          MAX_TRAIN_MINUTES: ${{ github.event.inputs.max_minutes }}
+        run: |
+          python scripts/train_nataly_v1.py
+
+      - name: Commit checkpoint and model to repository
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -f models/checkpoint_latest.pth 2>/dev/null || true
+          git add -f models/nataly_v1.onnx 2>/dev/null || true
+          git add -f models/nataly_v1.pth 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "No hay cambios para commitear"
+          else
+            git commit -m "train: checkpoint nataly_v1 run ${{ github.run_number }}"
+            git push
+          fi
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nataly-v1-checkpoints-${{ github.run_number }}
+          path: |
+            models/checkpoint_latest.pth
+            models/nataly_v1.onnx
+            models/nataly_v1.pth
+          if-no-files-found: ignore
+          retention-days: 30
