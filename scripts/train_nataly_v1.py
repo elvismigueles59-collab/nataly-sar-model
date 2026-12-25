@@ -7,10 +7,10 @@ import shutil
 import cv2
 import numpy as np
 import torch
-from torch.utils.data import Dataset, DataLoader
+from torch.utils.data import Dataset, DataLoader, WeightedRandomSampler
 import types
 
-# --- Stubs para dependencias opcionales de YOLOX ---
+# --- Stubs dependencias opcionales de YOLOX ---
 if "cython_bbox" not in sys.modules:
     m = types.ModuleType("cython_bbox")
     def _bbox_overlaps(boxes, query_boxes):
@@ -62,7 +62,12 @@ from yolox.models import YOLOX, YOLOPAFPN, YOLOXHead  # noqa: E402
 
 MODEL_NAME = os.getenv("MODEL_NAME", "nataly_v1")
 PRETRAINED_PATH = os.getenv("PRETRAINED_PATH", "models/pretrained/yolox_nano.pth")
-DATASET_DIRS = os.getenv("DATASET_DIRS", "datasets/thermal_person").split(",")
+INIT_WEIGHTS = os.getenv("INIT_WEIGHTS", "models/nataly_v1.pth")
+DATASET_DIRS = os.getenv("DATASET_DIRS", "datasets/thermal_person,datasets/rgb_person").split(",")
+
+FINETUNE = os.getenv("FINETUNE", "0") == "1"
+LR_FINETUNE = float(os.getenv("LR_FINETUNE", "1e-4"))
+RGB_SAMPLER_RATIO = float(os.getenv("RGB_SAMPLER_RATIO", "0.65"))
 
 OUT_DIR = os.getenv("CHECKPOINT_DIR", f"models/checkpoints_{MODEL_NAME}")
 OUT_ONNX = f"models/{MODEL_NAME}.onnx"
@@ -70,10 +75,10 @@ OUT_PTH = f"models/{MODEL_NAME}.pth"
 LATEST_CKPT = os.path.join(OUT_DIR, "latest.pth")
 REPO_CKPT = "models/checkpoint_latest.pth"
 
-EPOCHS = int(os.getenv("EPOCHS", "30"))
-IMGSZ = int(os.getenv("IMGSZ", "416"))
+EPOCHS = int(os.getenv("EPOCHS", "160"))
+IMGSZ = int(os.getenv("IMGSZ", "640"))
 BATCH_SIZE = int(os.getenv("BATCH_SIZE", "4"))
-MAX_TRAIN_MINUTES = float(os.getenv("MAX_TRAIN_MINUTES", "45"))
+MAX_TRAIN_MINUTES = float(os.getenv("MAX_TRAIN_MINUTES", "330"))
 MAX_GT = 50
 
 os.makedirs(OUT_DIR, exist_ok=True)
@@ -88,7 +93,7 @@ def aplicar_clahe_gris(img_bgr):
 
 
 class SarPersonDataset(Dataset):
-    def __init__(self, split, imgsz=416, dataset_dirs=None):
+    def __init__(self, split, imgsz=640, dataset_dirs=None):
         self.imgsz = imgsz
         self.items = []
         for root in dataset_dirs or []:
@@ -118,28 +123,46 @@ class SarPersonDataset(Dataset):
                             cx, cy, w, h = map(float, parts[1:5])
                             boxes.append([0.0, cx * imgsz, cy * imgsz, w * imgsz, h * imgsz])
                 if boxes:
-                    self.items.append((img_path, boxes, root))
+                    is_thermal = "thermal" in root.lower()
+                    self.items.append((img_path, boxes, root, is_thermal))
                     found += 1
-            print(f"[DATASET] {root} ({split}): {found} imágenes con personas")
+            dom = "térmico" if "thermal" in root.lower() else "RGB"
+            print(f"[DATASET] {root} ({split}): {found} imágenes con personas (dominio={dom})")
         print(f"[DATASET] Total {split}: {len(self.items)} imágenes con personas")
 
     def __len__(self):
         return len(self.items)
 
     def __getitem__(self, idx):
-        img_path, boxes, _ = self.items[idx]
+        img_path, boxes, root, is_thermal = self.items[idx]
         img = cv2.imread(img_path)
         if img is None:
             img = np.zeros((self.imgsz, self.imgsz, 3), dtype=np.uint8)
         else:
             img = cv2.resize(img, (self.imgsz, self.imgsz))
 
-        if random.random() < 0.45:
-            img = aplicar_clahe_gris(img)
+        boxes = [list(b) for b in boxes]
 
-        alpha = random.uniform(0.8, 1.2)
-        beta = random.uniform(-20, 20)
-        img = np.clip(img.astype(np.float32) * alpha + beta, 0, 255).astype(np.uint8)
+        # Horizontal flip (ayuda en ambos dominios)
+        if random.random() < 0.5:
+            img = cv2.flip(img, 1)
+            for b in boxes:
+                b[1] = max(0.0, min(float(self.imgsz), self.imgsz - b[1]))
+
+        if is_thermal:
+            # Térmico: CLAHE + gris
+            if random.random() < 0.85:
+                img = aplicar_clahe_gris(img)
+        else:
+            # RGB: mantener color, ajustes suaves
+            if random.random() < 0.5:
+                alpha = random.uniform(0.85, 1.15)
+                beta = random.uniform(-15, 15)
+                img = np.clip(img.astype(np.float32) * alpha + beta, 0, 255).astype(np.uint8)
+            if random.random() < 0.3:
+                hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV).astype(np.float32)
+                hsv[..., 1] = np.clip(hsv[..., 1] * random.uniform(0.8, 1.25), 0, 255)
+                img = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
 
         img = img.astype(np.float32) / 255.0
         mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
@@ -164,6 +187,24 @@ def collate_fn(batch):
     return imgs, targets
 
 
+def build_rgb_weighted_sampler(dataset, rgb_ratio=0.65):
+    total = len(dataset)
+    if total == 0:
+        return None
+    rgb_idx = [i for i, it in enumerate(dataset.items) if not it[3]]
+    th_idx = [i for i, it in enumerate(dataset.items) if it[3]]
+    if not rgb_idx or not th_idx:
+        print("[SAMPLER] No se puede balancear: falta uno de los dominios")
+        return None
+    w = [0.0] * total
+    w_rgb = rgb_ratio / len(rgb_idx)
+    w_th = (1.0 - rgb_ratio) / len(th_idx)
+    for i in rgb_idx: w[i] = w_rgb
+    for i in th_idx: w[i] = w_th
+    print(f"[SAMPLER] RGB={len(rgb_idx)} (ratio={rgb_ratio:.2f}) | Térmico={len(th_idx)} (ratio={1.0-rgb_ratio:.2f})")
+    return WeightedRandomSampler(weights=w, num_samples=total, replacement=True)
+
+
 def build_model():
     backbone = YOLOPAFPN(depth=0.33, width=0.25, in_channels=[256, 512, 1024], act="silu")
     head = YOLOXHead(num_classes=1, width=0.25, strides=[8, 16, 32], in_channels=[256, 512, 1024], act="silu")
@@ -181,27 +222,32 @@ def build_model():
 
 
 def main():
-    random.seed(42)
-    np.random.seed(42)
-    torch.manual_seed(42)
+    random.seed(42); np.random.seed(42); torch.manual_seed(42)
     torch.set_num_threads(4)
     device = torch.device("cpu")
-
-    print(f"MODELO: {MODEL_NAME} | IMGSZ={IMGSZ} | BATCH={BATCH_SIZE} | EPOCHS={EPOCHS} | MAX_MIN={MAX_TRAIN_MINUTES}")
+    print(f"MODELO: {MODEL_NAME} | IMGSZ={IMGSZ} | BATCH={BATCH_SIZE} | EPOCHS={EPOCHS} | MAX_MIN={MAX_TRAIN_MINUTES} | FINETUNE={FINETUNE}")
 
     train_ds = SarPersonDataset("train", IMGSZ, DATASET_DIRS)
     val_ds = SarPersonDataset("val", IMGSZ, DATASET_DIRS)
-
     if len(train_ds) == 0:
-        print("❌ No hay imágenes de entrenamiento.")
-        return
+        print("❌ No hay imágenes de entrenamiento."); return
 
-    train_loader = DataLoader(train_ds, batch_size=BATCH_SIZE, shuffle=True, num_workers=0, collate_fn=collate_fn)
+    sampler = build_rgb_weighted_sampler(train_ds, RGB_SAMPLER_RATIO) if RGB_SAMPLER_RATIO > 0 else None
+    train_loader = DataLoader(train_ds, batch_size=BATCH_SIZE, shuffle=(sampler is None), sampler=sampler, num_workers=0, collate_fn=collate_fn)
     val_loader = DataLoader(val_ds, batch_size=BATCH_SIZE, shuffle=False, num_workers=0, collate_fn=collate_fn)
 
     model = build_model().to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=5e-4)
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, EPOCHS))
+    base_lr = LR_FINETUNE if FINETUNE else 1e-3
+    print(f"[OPT] LR base: {base_lr}")
+    optimizer = torch.optim.AdamW(model.parameters(), lr=base_lr, weight_decay=5e-4)
+
+    # Fine-tune: cargar pesos iniciales (nataly_v1.pth) y no el optimizer del ckpt
+    if FINETUNE and os.path.exists(INIT_WEIGHTS):
+        print(f"FINETUNE: cargando pesos iniciales {INIT_WEIGHTS}")
+        st = torch.load(INIT_WEIGHTS, map_location="cpu", weights_only=False)
+        if isinstance(st, dict) and "model" in st:
+            st = st["model"]
+        model.load_state_dict(st, strict=False)
 
     if os.path.exists(REPO_CKPT) and not os.path.exists(LATEST_CKPT):
         os.makedirs(OUT_DIR, exist_ok=True)
@@ -212,14 +258,17 @@ def main():
     if os.path.exists(LATEST_CKPT):
         print(f"Reanudando desde: {LATEST_CKPT}")
         ckpt = torch.load(LATEST_CKPT, map_location="cpu", weights_only=False)
-        model.load_state_dict(ckpt["model"])
-        if "optimizer" in ckpt:
-            try:
-                optimizer.load_state_dict(ckpt["optimizer"])
-            except Exception as e:
-                print("Aviso: no se cargó optimizer:", e)
+        if not FINETUNE:
+            model.load_state_dict(ckpt["model"])
+            if "optimizer" in ckpt:
+                try: optimizer.load_state_dict(ckpt["optimizer"])
+                except Exception as e: print("Aviso: no se cargó optimizer:", e)
         start_epoch = ckpt.get("epoch", 0) + 1
         print(f"Continuando en la época {start_epoch + 1}")
+
+    remaining = max(1, EPOCHS - start_epoch)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=remaining)
+    print(f"[SCHED] CosineAnnealing T_max={remaining} (LR={base_lr} -> ~0)")
 
     t_start = time.time()
     time_limit_s = MAX_TRAIN_MINUTES * 60.0
@@ -234,14 +283,10 @@ def main():
                 print("⏰ Límite de tiempo de sesión alcanzado. Guardando progreso...")
                 break
 
-            imgs = imgs.to(device)
-            targets = targets.to(device)
-
+            imgs = imgs.to(device); targets = targets.to(device)
             optimizer.zero_grad()
             outputs = model(imgs, targets)
 
-            # --- EXTRACCIÓN CORRECTA DE LA LOSS ---
-            # YOLOX devuelve un diccionario con la clave "total_loss"
             if isinstance(outputs, dict):
                 loss = outputs.get("total_loss")
             elif isinstance(outputs, (tuple, list)):
@@ -250,8 +295,7 @@ def main():
                 loss = outputs
 
             if not isinstance(loss, torch.Tensor):
-                print(f"⚠️ Loss no es un tensor: {type(loss)} -> {loss}")
-                break
+                print(f"⚠️ Loss no es tensor: {type(loss)}"); break
 
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 35.0)

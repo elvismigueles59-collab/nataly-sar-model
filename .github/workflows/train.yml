@@ -4,21 +4,33 @@ on:
   workflow_dispatch:
     inputs:
       max_minutes:
-        description: "Minutos maximos de entrenamiento en esta ejecucion"
+        description: "Minutos maximos de entrenamiento"
         required: false
-        default: "90"
+        default: "330"
       epochs:
-        description: "Epocas objetivo totales (usar 100 para continuar desde 60)"
+        description: "Epocas objetivo totales (usar 160 para continuar desde 120)"
         required: false
-        default: "120"
+        default: "160"
       imgsz:
-        description: "Tamano de imagen (416 recomendado en CPU)"
+        description: "Tamano de imagen (640 recomendado)"
         required: false
         default: "640"
       batch_size:
         description: "Batch size"
         required: false
         default: "4"
+      finetune:
+        description: "Fine-tune desde nataly_v1.pth (1=si, 0=no)"
+        required: false
+        default: "1"
+      lr_finetune:
+        description: "Learning rate para fine-tune"
+        required: false
+        default: "1e-4"
+      rgb_ratio:
+        description: "Ratio RGB en el sampler (0.65 = 65% RGB)"
+        required: false
+        default: "0.65"
 
 permissions:
   contents: write
@@ -97,6 +109,9 @@ jobs:
           IMGSZ: ${{ github.event.inputs.imgsz }}
           BATCH_SIZE: ${{ github.event.inputs.batch_size }}
           MAX_TRAIN_MINUTES: ${{ github.event.inputs.max_minutes }}
+          FINETUNE: ${{ github.event.inputs.finetune }}
+          LR_FINETUNE: ${{ github.event.inputs.lr_finetune }}
+          RGB_SAMPLER_RATIO: ${{ github.event.inputs.rgb_ratio }}
         run: |
           python scripts/train_nataly_v1.py
 
@@ -111,7 +126,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "No hay cambios para commitear"
           else
-            git commit -m "train: nataly_v1 RGB+Thermal run ${{ github.run_number }}"
+            git commit -m "train: nataly_v1 finetune RGB-heavy run ${{ github.run_number }}"
             git push
           fi
 
