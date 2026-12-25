@@ -1,26 +1,26 @@
 {
   "model": "models/nataly_v1.pth",
-  "imgsz": 416,
+  "imgsz": 640,
   "conf_threshold": 0.25,
   "iou_threshold": 0.5,
   "thermal_val": {
     "gt": 1168,
-    "tp": 874,
-    "fp": 184,
-    "fn": 294,
-    "precision": 0.8261,
-    "recall": 0.7483,
-    "f1": 0.7853,
-    "ap50": 0.7108
+    "tp": 957,
+    "fp": 237,
+    "fn": 211,
+    "precision": 0.8015,
+    "recall": 0.8193,
+    "f1": 0.8103,
+    "ap50": 0.7873
   },
   "rgb_val": {
-    "gt": 5423,
-    "tp": 630,
-    "fp": 784,
-    "fn": 4793,
-    "precision": 0.4455,
-    "recall": 0.1162,
-    "f1": 0.1843,
-    "ap50": 0.0743
+    "gt": 1116,
+    "tp": 275,
+    "fp": 328,
+    "fn": 841,
+    "precision": 0.4561,
+    "recall": 0.2464,
+    "f1": 0.32,
+    "ap50": 0.1626
   }
 }
