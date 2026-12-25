@@ -9,7 +9,7 @@
 
 | Dominio | Imágenes GT | Cajas GT | TP | FP | FN | Precision | Recall | F1 | AP@0.5 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Térmico (HIT-UAV)** | 171 | 1168 | 957 | 237 | 211 | 0.8015 | 0.8193 | 0.8103 | 0.7873 |
-| **RGB aéreo (VisDrone)** | 200 | 1116 | 275 | 328 | 841 | 0.4561 | 0.2464 | 0.32 | 0.1626 |
+| **Térmico (HIT-UAV)** | 171 | 1168 | 933 | 202 | 235 | 0.822 | 0.7988 | 0.8102 | 0.7676 |
+| **RGB aéreo (VisDrone)** | 200 | 1116 | 283 | 369 | 833 | 0.434 | 0.2536 | 0.3201 | 0.1609 |
 
 Las imágenes de muestra están en `eval_output/samples_thermal/` (verde = GT, rojo = predicción) y `eval_output/samples_rgb/`.
