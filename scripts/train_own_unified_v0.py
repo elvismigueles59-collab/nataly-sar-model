@@ -178,7 +178,7 @@ def nms_xywh(boxes, scores, iou_thr=0.45):
 
 def decode_batch(det_out, conf_thresh=CONF_THRESH):
     probs = torch.sigmoid(det_out[:, 0]).detach().cpu().numpy()
-    boxes_raw = det_out[:, 1:5].permute(0, 2, 3, 1).detach().cpu().numpy()
+    boxes_raw = torch.sigmoid(det_out[:, 1:5]).permute(0, 2, 3, 1).detach().cpu().numpy()
     results = []
     for b in range(det_out.shape[0]):
         cand = []
@@ -333,7 +333,7 @@ def main():
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS)
 
-    bce_obj = nn.BCEWithLogitsLoss(pos_weight=torch.tensor([15.0], device=device))
+    bce_obj = nn.BCEWithLogitsLoss(pos_weight=torch.tensor([4.0], device=device))
     bce_seg = nn.BCEWithLogitsLoss(pos_weight=torch.tensor([5.0], device=device))
     smooth = nn.SmoothL1Loss(reduction="none")
     ce_scene = nn.CrossEntropyLoss()
@@ -355,7 +355,7 @@ def main():
             det_out, seg_out, scene_out = model(x)
 
             pred_obj = det_out[:, 0]
-            pred_box = det_out[:, 1:5].permute(0, 2, 3, 1)
+            pred_box = torch.sigmoid(det_out[:, 1:5]).permute(0, 2, 3, 1)
 
             loss_obj = bce_obj(pred_obj, objs)
             pos_mask = objs > 0.5
@@ -395,6 +395,7 @@ def main():
         opset_version=12,
         input_names=["images"],
         output_names=["det", "seg", "scene"],
+        dynamo=False,
     )
     print("✅ ONNX exportado en:", ONNX_PATH)
 
