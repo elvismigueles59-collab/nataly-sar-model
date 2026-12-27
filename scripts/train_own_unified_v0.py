@@ -14,18 +14,17 @@ IMGSZ = 128
 GRID = 16
 EPOCHS = int(os.getenv("EPOCHS", "30"))
 BATCH_SIZE = int(os.getenv("BATCH_SIZE", "32"))
-CONF_THRESH = 0.30
+CONF_THRESH = 0.25
 IOU_THRESH = 0.50
 DATASET_DIRS = ["datasets/thermal_person", "datasets/rgb_person"]
 OUT_DIR = "models/own_model"
-PTH_PATH = os.path.join(OUT_DIR, "own_unified_v0.pth")
-ONNX_PATH = os.path.join(OUT_DIR, "own_unified_v0.onnx")
+PTH_PATH = os.path.join(OUT_DIR, "own_unified_v1.pth")
+ONNX_PATH = os.path.join(OUT_DIR, "own_unified_v1.onnx")
 
 os.makedirs(OUT_DIR, exist_ok=True)
 
 
 def scene_label_from_bgr(bgr):
-    """Etiqueta gruesa automatica: 0 dia, 1 noche, 2 interior/humo, 3 otro."""
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     lum = float(gray.mean()) / 255.0
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
@@ -114,9 +113,11 @@ class UnifiedDataset(Dataset):
         for cx, cy, w, h in boxes:
             gx = min(max(int(cx * GRID), 0), GRID - 1)
             gy = min(max(int(cy * GRID), 0), GRID - 1)
+            tx = float(np.clip(cx * GRID - gx, 0.0, 1.0))
+            ty = float(np.clip(cy * GRID - gy, 0.0, 1.0))
             if obj[gy, gx] == 0.0 or (w * h) > (box_tgt[gy, gx, 2] * box_tgt[gy, gx, 3]):
                 obj[gy, gx] = 1.0
-                box_tgt[gy, gx] = [cx, cy, w, h]
+                box_tgt[gy, gx] = [tx, ty, w, h]
 
         seg_tgt = build_seg_target(boxes, GRID)
 
@@ -178,7 +179,7 @@ def nms_xywh(boxes, scores, iou_thr=0.45):
 
 def decode_batch(det_out, conf_thresh=CONF_THRESH):
     probs = torch.sigmoid(det_out[:, 0]).detach().cpu().numpy()
-    boxes_raw = torch.sigmoid(det_out[:, 1:5]).permute(0, 2, 3, 1).detach().cpu().numpy()
+    box_sig = torch.sigmoid(det_out[:, 1:5]).permute(0, 2, 3, 1).detach().cpu().numpy()
     results = []
     for b in range(det_out.shape[0]):
         cand = []
@@ -187,9 +188,9 @@ def decode_batch(det_out, conf_thresh=CONF_THRESH):
                 p = float(probs[b, gy, gx])
                 if p < conf_thresh:
                     continue
-                cx, cy, w, h = boxes_raw[b, gy, gx]
-                cx = float(np.clip(cx, 0.0, 1.0))
-                cy = float(np.clip(cy, 0.0, 1.0))
+                tx, ty, w, h = box_sig[b, gy, gx]
+                cx = (gx + float(tx)) / GRID
+                cy = (gy + float(ty)) / GRID
                 w = float(np.clip(w, 0.001, 1.0))
                 h = float(np.clip(h, 0.001, 1.0))
                 cand.append([cx, cy, w, h, p])
@@ -286,7 +287,10 @@ def evaluate(model, loader, device):
                 for gy in range(GRID):
                     for gx in range(GRID):
                         if objs[i, gy, gx] > 0.5:
-                            gt_boxes.append(boxes[i, gy, gx].numpy().tolist())
+                            tx, ty, w, h = boxes[i, gy, gx].numpy().tolist()
+                            cx = (gx + tx) / GRID
+                            cy = (gy + ty) / GRID
+                            gt_boxes.append([cx, cy, w, h])
                 gt_arr = np.array(gt_boxes, dtype=np.float32).reshape(-1, 4)
                 det[dom][0].append(gt_arr)
                 det[dom][1].append(preds_list[i])
@@ -313,7 +317,7 @@ def main():
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print("Dispositivo:", device)
-    print(f"MiniNatalyUnified v0 | IMGSZ={IMGSZ} | GRID={GRID} | BATCH={BATCH_SIZE} | EPOCHS={EPOCHS}")
+    print(f"MiniNatalyUnified v1 | IMGSZ={IMGSZ} | GRID={GRID} | BATCH={BATCH_SIZE} | EPOCHS={EPOCHS}")
 
     train_ds = UnifiedDataset(DATASET_DIRS, "train")
     val_ds = UnifiedDataset(DATASET_DIRS, "val")
@@ -333,7 +337,7 @@ def main():
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS)
 
-    bce_obj = nn.BCEWithLogitsLoss(pos_weight=torch.tensor([4.0], device=device))
+    bce_obj = nn.BCEWithLogitsLoss(pos_weight=torch.tensor([30.0], device=device))
     bce_seg = nn.BCEWithLogitsLoss(pos_weight=torch.tensor([5.0], device=device))
     smooth = nn.SmoothL1Loss(reduction="none")
     ce_scene = nn.CrossEntropyLoss()
@@ -365,7 +369,6 @@ def main():
                 loss_box = torch.tensor(0.0, device=device)
 
             loss_det = loss_obj + 5.0 * loss_box
-
             loss_seg = bce_seg(seg_out[:, 0], seg_tgts)
             loss_scene = ce_scene(scene_out, scenes)
 
@@ -386,7 +389,6 @@ def main():
 
     metrics = evaluate(model, val_loader, device)
 
-    # Exportar ONNX en CPU
     model.to("cpu")
     model.eval()
     dummy = torch.randn(1, 3, IMGSZ, IMGSZ)
