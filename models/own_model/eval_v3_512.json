@@ -1,0 +1,29 @@
+{
+  "imgsz": 512,
+  "conf_thresh": 0.25,
+  "det_thermal": {
+    "gt": 1168,
+    "precision": 0.4238,
+    "recall": 0.8425,
+    "f1": 0.5639,
+    "ap50": 0.6941
+  },
+  "seg_thermal": {
+    "precision": 0.5926,
+    "recall": 0.7852,
+    "iou": 0.5099
+  },
+  "det_rgb": {
+    "gt": 1116,
+    "precision": 0.1442,
+    "recall": 0.5197,
+    "f1": 0.2258,
+    "ap50": 0.1485
+  },
+  "seg_rgb": {
+    "precision": 0.3534,
+    "recall": 0.5543,
+    "iou": 0.2752
+  },
+  "scene_acc": 0.9218
+}
